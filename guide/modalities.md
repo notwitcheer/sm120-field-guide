@@ -38,7 +38,7 @@ Use `DistilledPipeline` (fast two-stage, 8+4 steps: stage 1 at half resolution, 
 
 **Verified:** 2026-07-03 · RTX 5090 32GB · ACE-Step-1.5 v0.1.8, torch 2.10.0+cu128 · report: https://huggingface.co/datasets/witcheer/rtx-5090-benchmarks
 
-### Open TTS on consumer hardware separates on serving, not quality
+### open TTS on consumer hardware separates on serving, not quality
 
 **Claim:** Head-to-head on one RTX 5090 (150 Seed-TTS-eval EN utterances, both models bf16, neither compiled, same harness): Qwen3-TTS-1.7B (Apache-2.0) vs Fish-S2-Pro (4B, research licence). Round-trip WER is a tie at 0.6% each. Everything else goes to the smaller model: speaker similarity (SIM-o) 0.699 vs 0.625, throughput 2.22× vs 0.39× realtime, first audio 1.72 s vs 9.74 s. The 4×-smaller Apache model wins every non-tie axis out of the box.
 
@@ -48,7 +48,7 @@ Use `DistilledPipeline` (fast two-stage, 8+4 steps: stage 1 at half resolution, 
 
 **Verified:** 2026-06-18 · RTX 5090 32GB · both bf16, no torch.compile · report: https://huggingface.co/datasets/witcheer/rtx-5090-benchmarks
 
-### Native-resolution vision transformers OOM without flash-attn: the image-token limit is the consumer knob
+### native-resolution vision transformers OOM without flash-attn: the image-token limit is the consumer knob
 
 **Symptom:** CUDA OOM feeding a large screenshot to a native-resolution ViT VLM on a consumer card. At the shipped 25,600-patch limit, a 6016×3384 screenshot needs a single 40.6 GB attention tensor.
 
@@ -58,7 +58,7 @@ Use `DistilledPipeline` (fast two-stage, 8+4 steps: stage 1 at half resolution, 
 
 **Verified:** 2026-06-12 · RTX 5090 32GB · CUDA 12.8, SDPA fallback · report: https://huggingface.co/datasets/witcheer/rtx-5090-benchmarks
 
-### A 0.6B transducer beats Whisper-large on noisy speech, at 451× realtime on 2 GB
+### a 0.6B transducer beats Whisper-large on noisy speech, at 451× realtime on 2 GB
 
 **Claim:** Parakeet-TDT-0.6b-v2 via parakeet.cpp, measured on LibriSpeech (200 utterances per split, one shared normaliser, micro-WER): ties Whisper on clean speech (1.49 vs 1.47/1.42%) and wins the noisy split, 4.73% vs whisper-large-v3's 5.96% and turbo's 6.26%. The smallest model is the most noise-robust, and it dominates efficiency: 451× realtime (vs 117× turbo, 53× large-v3) on the least VRAM (2.0 vs 2.5/4.6 GB). Even Whisper's speed variant loses on both axes. Keep Whisper only for multilingual and translation; Parakeet is English-only.
 
@@ -68,7 +68,7 @@ Use `DistilledPipeline` (fast two-stage, 8+4 steps: stage 1 at half resolution, 
 
 **Verified:** 2026-06-11 · RTX 5090 32GB · board and code: https://huggingface.co/datasets/witcheer/sovereign-asr-bench
 
-### Every public DiffusionGemma GGUF fails to load: build the PR fork and convert from source
+### every public DiffusionGemma GGUF fails to load: build the PR fork and convert from source
 
 **Symptom:** `missing tensor 'self_cond_norm.weight'` loading any public DiffusionGemma GGUF (unsloth, AlexAtomic, and others) on the llama.cpp support branch.
 
@@ -78,7 +78,7 @@ Use `DistilledPipeline` (fast two-stage, 8+4 steps: stage 1 at half resolution, 
 
 **Verified:** 2026-06-11 · RTX 5090 32GB · llama.cpp PR #24427 build, Q4_K_M · report: https://huggingface.co/datasets/witcheer/rtx-5090-benchmarks
 
-### A vision-language embedder can be the best pure-text retriever
+### a vision-language embedder can be the best pure-text retriever
 
 **Claim:** On BEIR/SciFact (nDCG@10): Qwen3-VL-Embedding-2B 0.744 > Qwen3-Embedding-0.6B 0.701 > e5-small 0.688. The multimodal contrastive training sharpens the text encoder, not just the image one. Matryoshka truncation holds up: cut the VL vector to 512 dims (a quarter of full size) and it still beats the full-size text model, so big vectors are a dial, not a fixed cost.
 

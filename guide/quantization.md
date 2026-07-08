@@ -47,7 +47,7 @@ Then decide whether you want it at all: even running natively (declared `modelop
 
 ### fused-expert MoE checkpoints are invisible to Linear-swap quantizers
 
-**Symptom:** a bitsandbytes/AWQ-style quantisation pass completes without error, but the model is still essentially bf16-sized. On one 31.12B fused-expert VLM, bnb-4bit reached 4.7% of parameters: it quantised the 452 `nn.Linear` modules and left the 95.3% of weights living inside 3D expert tensors untouched.
+**Symptom:** a bitsandbytes/AWQ-style quantisation pass completes without error, but the model is still essentially bf16-sized. On Keye-VL-2.0 (a 31.12B fused-expert VLM), bnb-4bit reached 4.7% of parameters: it quantised the 452 `nn.Linear` modules and left the 95.3% of weights living inside 3D expert tensors untouched.
 
 **Cause:** consumer quantizers work by swapping `nn.Linear` modules. A MoE checkpoint that stores its experts as fused 3D `nn.Parameter` tensors (for example `experts.gate_up_proj` with shape [num_experts, in, out]) exposes no Linear to swap. With no llama.cpp architecture support and no vLLM registration, the only consumer config left for that model was 62GB bf16 with CPU offload at 0.5 tok/s.
 

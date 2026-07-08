@@ -120,7 +120,7 @@ Full report and data: https://huggingface.co/datasets/witcheer/rtx-5090-benchmar
 
 **Fix:** set `--parallel 1` for a single-agent box (self-speculative MTP requires it anyway). Point systemd units at a stable symlink you own (`~/models/X.gguf` → the HF snapshot file), never at the content-addressed blob. Sizing reference: a 27B Q6_K (21GB) at 64K context with `-fa on` sits at ~25.9GB of 32GB; 128K would tighten headroom to ~2GB.
 
-**Verified:** 2026 · RTX 5090 32GB · llama.cpp llama-server
+**Verified:** 2026-05/06 (setup era) · RTX 5090 32GB · llama.cpp llama-server
 
 ### vLLM on a system Python crashes at startup without the dev headers
 
@@ -130,7 +130,7 @@ Full report and data: https://huggingface.co/datasets/witcheer/rtx-5090-benchmar
 
 **Fix:** install `python3.X-dev` (matching your interpreter) and `build-essential`. Run vLLM as a systemd service via the venv binary's full path (`/home/<user>/vllm-env/bin/vllm`); no venv activation is needed in the unit file. A local UI connects with `OPENAI_API_BASE_URL=http://127.0.0.1:8000/v1` and `OPENAI_API_KEY=none`.
 
-**Verified:** 2026 · RTX 5090 32GB · Python 3.14 (`python3.14-dev`), vLLM
+**Verified:** 2026-05/06 (setup era) · RTX 5090 32GB · Python 3.14 (`python3.14-dev`), vLLM
 
 ### same-family MoE vs dense at the same quant: 2.4× prefill, 3.5× decode
 
@@ -140,7 +140,7 @@ Full report and data: https://huggingface.co/datasets/witcheer/rtx-5090-benchmar
 
 **How to apply:** for interactive single-user serving, prefer the MoE sibling when it exists and fits; budget VRAM for total params, speed for active params.
 
-**Verified:** 2026 · RTX 5090 32GB · llama.cpp
+**Verified:** 2026-05/06 (setup era) · RTX 5090 32GB · llama.cpp
 
 ### GBNF-structured chain-of-thought stops rumination
 
@@ -150,5 +150,5 @@ Full report and data: https://huggingface.co/datasets/witcheer/rtx-5090-benchmar
 
 **How to apply:** define a minimal grammar with named fields for plan, answer, and (for code) a fenced block; pass it via llama.cpp's grammar/GBNF option. Re-verify on your model: grammar pressure interacts with each model's output style.
 
-**Verified:** 2026 · RTX 4060 Ti 8GB · llama.cpp GBNF
+**Verified:** 2026-05 (inherited pre-5090 notes) · RTX 4060 Ti 8GB · llama.cpp GBNF
 
