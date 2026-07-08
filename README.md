@@ -1,10 +1,10 @@
 # the sm_120 field guide
 
-**AI on consumer Blackwell. fixes, footguns and honest measurement from one RTX 5090.**
+**AI on consumer Blackwell. the fixes and footguns from one RTX 5090, measured honestly.**
 
-every entry here is something I actually hit running modern AI on an RTX 50-series card: the error message, the mechanism behind it, the fix that worked, and the date + versions it was verified on. no speculation, no "should work". if you own a 50-series card (sm_120), this is the debugging session you get to skip.
+every entry here is something I hit running modern AI on an RTX 50-series card: the error message, the mechanism behind it, the fix that worked, and the date + versions it was verified on. if I didn't run it, it isn't here. if you own a 50-series card (sm_120), this is the debugging session you get to skip.
 
-most AI infrastructure is written for datacenter cards. consumer Blackwell is close enough to look supported and different enough to break in quiet, expensive ways: wheels without kernels, JIT walls, headline speedups that assume an H200. this guide maps where it breaks and what to do about it.
+most AI infrastructure targets datacenter cards. consumer Blackwell is close enough to look supported and different enough to break in quiet, expensive ways: wheels that ship without kernels, and headline speedups that assume an H200. this guide maps where it breaks and what to do about it.
 
 ## the machine
 
@@ -39,7 +39,7 @@ if that fails with `CUDA error: no kernel image is available for execution on th
 
 68 entries across six files, newest first in each.
 
-### [torch, kernels & training stacks](guide/torch-and-kernels.md) — 7 entries
+### [torch, kernels & training stacks](guide/torch-and-kernels.md) · 7 entries
 
 - torch pins below 2.7 ship no sm_120 kernels: kill a doomed stack in 5 minutes
 - custom trust_remote_code models inherit transformers version skew: pin the OLD transformers, keep the NEW torch
@@ -49,7 +49,7 @@ if that fails with `CUDA error: no kernel image is available for execution on th
 - the working Blackwell training stack: Triton bundles its own ptxas, bitsandbytes 4-bit works, vLLM quant is the only piece that needs a system toolkit
 - RTX 50-series first hour: Secure Boot off, the -open driver variant, CUDA from NVIDIA's own repo
 
-### [serving & inference](guide/serving.md) — 14 entries
+### [serving & inference](guide/serving.md) · 14 entries
 
 - serve a bias-modified Qwen2.5 in stock vLLM by re-badging it as LlamaForCausalLM
 - one oversized JSON-schema field silently disables ALL tool-calling grammar in llama.cpp
@@ -66,7 +66,7 @@ if that fails with `CUDA error: no kernel image is available for execution on th
 - same-family MoE vs dense at the same quant: 2.4× prefill, 3.5× decode
 - GBNF-structured chain-of-thought stops rumination
 
-### [quantization & fitting models in VRAM](guide/quantization.md) — 8 entries
+### [quantization & fitting models in VRAM](guide/quantization.md) · 8 entries
 
 - real-FP4 (QuTLASS MXFP4) delivers its 4x at the GEMM and loses 3-4x at the token
 - NVFP4 in vLLM is the only quant that will not run out of the box, and it still loses to AWQ int4
@@ -77,7 +77,7 @@ if that fails with `CUDA error: no kernel image is available for execution on th
 - NVFP4 GGUFs win prefill by a third and decode by almost nothing
 - expert-pruning (REAP) is a VRAM play, not a speed play
 
-### [building from source on sm_120](guide/source-builds.md) — 6 entries
+### [building from source on sm_120](guide/source-builds.md) · 6 entries
 
 - PyPI latex2sympy2 is broken on modern Python: install the Qwen2.5-Eval vendored 1.9.0 instead
 - torch from an --index-url replaces PyPI, torchaudio must match torch's CUDA ABI, and 2023-era audio stacks need three shims
@@ -86,7 +86,7 @@ if that fails with `CUDA error: no kernel image is available for execution on th
 - CUDA 13.x miscompiles SOFT_MAX for sm_120, and CUDA 12.8 needs a glibc 2.41 header patch
 - never .resolve() a path from the HuggingFace cache
 
-### [honest measurement](guide/measurement.md) — 25 entries
+### [honest measurement](guide/measurement.md) · 25 entries
 
 - per-op VRAM from nvidia-smi is polluted by PyTorch's caching allocator
 - a parallel-decode speedup is only a consumer win if it is memory-cheap
@@ -114,7 +114,7 @@ if that fails with `CUDA error: no kernel image is available for execution on th
 - lm_eval loglikelihood tasks fail against llama-server
 - long-context and loop evals fail silently unless you size and gate them
 
-### [beyond text: image, video, music, speech](guide/modalities.md) — 8 entries
+### [beyond text: image, video, music, speech](guide/modalities.md) · 8 entries
 
 - Z-Image-Turbo runs on sm_120 out of the box: 1024² in 3.18 s, no VRAM wall
 - LTX-2.3 joint audio-video generation runs on one 32 GB card: fp8-cast, offload none, tiled VAE

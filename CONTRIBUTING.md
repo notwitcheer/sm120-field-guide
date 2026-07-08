@@ -14,7 +14,7 @@ open an issue. a correction needs a repro:
 
 ## new entries
 
-entries from other consumer Blackwell cards (5060 Ti to 5090, and whatever comes next) are welcome, same bar: something you hit, root-caused, and fixed, with versions. open an issue or a PR using this template:
+entries from other consumer Blackwell cards (5060 Ti to 5090, and whatever comes next) are welcome, same bar: something you hit and root-caused, with the fix and the versions. open an issue or a PR using this template:
 
 ```markdown
 ### <symptom-first title>
@@ -32,4 +32,4 @@ method entries (a measurement practice rather than a bug) use **Claim / Why it m
 
 ## the bar
 
-every claim in this guide is dated, versioned, and was hit for real on the hardware named in the Verified line. no speculation, no "should work". entries go stale as stacks move; the Verified date is the honesty mechanism, not an apology.
+every claim in this guide carries its date, its versions, and the hardware I hit it on. "should work" does not qualify. entries go stale as stacks move; the Verified date is there so you can tell.

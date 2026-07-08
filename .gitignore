@@ -2,7 +2,7 @@
 docs/superpowers/
 work/
 
-# ALIVE system files
+# local context-system files
 context.manifest.yaml
 raw/
 
