@@ -1,0 +1,10 @@
+# Internal design/planning docs and working files (contain infrastructure details)
+docs/superpowers/
+work/
+
+# ALIVE system files
+context.manifest.yaml
+raw/
+
+# OS
+.DS_Store
