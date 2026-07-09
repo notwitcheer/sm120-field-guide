@@ -37,7 +37,7 @@ if that fails with `CUDA error: no kernel image is available for execution on th
 
 ## the guide
 
-68 entries across six files, newest first in each.
+74 entries across seven files, newest first in each.
 
 ### [torch, kernels & training stacks](guide/torch-and-kernels.md) · 7 entries
 
@@ -65,6 +65,15 @@ if that fails with `CUDA error: no kernel image is available for execution on th
 - vLLM on a system Python crashes at startup without the dev headers
 - same-family MoE vs dense at the same quant: 2.4× prefill, 3.5× decode
 - GBNF-structured chain-of-thought stops rumination
+
+### [training draft heads on one card](guide/drafter-training.md) · 6 entries
+
+- EAGLE-3 offline training stores the teacher's brain scan: ~41KB per token, terabytes per recipe
+- transformers decompresses 4-bit compressed-tensors on the first forward: big teachers OOM after loading fine
+- FSDP allocates gradient storage for frozen params: a vocab × hidden OOM in backward is the tell
+- the co-residency budget: a 36B teacher plus a draft training loop in 31.4 GiB
+- the serving engine's memory floor counts everything allocated before it: init order is worth 2.3 GiB
+- porting a llama-family arch to an engine: never derive head_dim, and reuse the maintained twin
 
 ### [quantization & fitting models in VRAM](guide/quantization.md) · 8 entries
 
