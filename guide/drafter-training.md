@@ -82,10 +82,11 @@ night under this budget: 7,000 steps in 6h50m, expected acceptance 0.05 → 0.27
 
 **How to apply:** the offload targets are the state that is touched once per step, not per
 layer: optimizer masters/moments and frozen embeddings. Keep bf16 params, grads and activations
-on the GPU. At max-length 2048 this budget still misses by ~250MB (the TTT unroll retains
-activations across steps); recipe-length 2048 needs gradient checkpointing over the unroll,
-which does not compose safely with the mutable KV cache without upstream work. Train at 1024
-or wait for that patch.
+on the GPU. At max-length 2048 this budget misses by ~250MB because the TTT unroll retains
+every step's activations. [CORRECTED 2026-07-09: an earlier version of this entry said
+checkpointing the unroll "does not compose safely with the mutable KV cache without upstream
+work". It composes fine once the cache is rebuilt per replay; the entry below has the shape,
+and 2048 now fits with headroom.]
 
 **Verified:** 2026-07-09 · RTX 5090 32GB · SpecForge online mode, sglang backend, 54K-sample set
 
@@ -128,3 +129,51 @@ template, and zero "not found in params_dict" lines in the weight-loading log. C
 text alone does not clear a wrong rope base.
 
 **Verified:** 2026-07-09 · RTX 5090 32GB · sglang 0.5.14, Seed-OSS 36B AWQ, probes all pass
+
+### gradient checkpointing a TTT unroll with a mutable KV cache: rebuild the cache per replay
+
+**Claim:** checkpointing each step of the EAGLE-3 TTT unroll cuts the retained training graph
+enough that max-length 2048 fits the same 31.4 GiB co-residency budget that missed by ~250MB
+without it. Measured step time did not move (~3.6s at 2048 with checkpointing vs ~3.5s at 1024
+without): the teacher's prefill dominates the step, so the extra draft forward per step is
+invisible on a co-resident box.
+
+**Why it matters:** the TTT loop unrolls 7 draft forwards and holds all 7 graphs for one joint
+backward. Per step at 2048 tokens the retained set includes the draft-vocab logits (2048 ×
+32000 bf16, 131MB), the loss's teacher-distribution slices (~262MB fp32 each) and the MLP
+intermediates, so the graph runs to several GiB. Naive `torch.utils.checkpoint` around the step
+is wrong here, not slow: the steps share a KV cache that each forward appends to, and backward
+replays the forward, so a replayed step appends its k/v a second time and corrupts every later
+step. The replay-safe shape: pass the prior steps' k/v tensors into the checkpointed function
+as explicit arguments, rebuild a fresh local cache object inside it, return the step's new k/v
+as outputs, and compute the loss inside the checkpointed region so the logits never persist.
+Cross-step gradients survive because step N's cache inputs are step N-1's checkpoint outputs.
+
+**How to apply:** demand equivalence before trusting any checkpoint patch: run the unpatched
+path twice on identical inputs to measure the backward noise floor, then require
+checkpointed-vs-baseline gradient diff at or below that floor. On this path the floor was 0.0
+and the patch matched it: all 7 step losses and every parameter gradient identical to the last
+bit. Anything worse than the floor means the replay is not reproducing the forward.
+
+**Verified:** 2026-07-09 · RTX 5090 32GB · SpecForge online mode, flex_attention TTT path, 25-step probe at 2048, rc=0
+
+### the draft-vocab mapping is keyed on max-length: resuming at a new length silently remaps the head's vocabulary
+
+**Symptom:** there is none, which is the problem. Resume a draft-head checkpoint with a
+different --max-length and training continues cleanly with a plausible loss curve, while the
+head's learned vocabulary degrades against a mapping it was never trained under.
+
+**Cause:** an EAGLE-3 head predicts a reduced draft vocabulary (here 32K of the teacher's
+155K), chosen by ranking token frequency over the tokenized training set. That mapping is a
+data-derived artifact, and its cache key includes max_length alongside the data path, template
+and teacher path. Change max_length and the trainer regenerates it: samples truncate at a
+different point, tail frequencies shift, and draft slot i maps to a different teacher token.
+The trainer then loads your checkpoint (trained under the old mapping) and overwrites its
+d2t/t2d buffers with the new one. Every shifted slot now trains against scrambled supervision.
+
+**Fix:** pin the original mapping file whenever a resume changes any dataset parameter (we
+added a --vocab-mapping-path flag to SpecForge that bypasses regeneration; copying the original
+file over the new cache key also works). The general rule: a resume that changes data
+parameters must reuse every artifact derived from data statistics, never regenerate them.
+
+**Verified:** 2026-07-09 · RTX 5090 32GB · SpecForge cache-key trace; 2048 resume runs with the pinned 1024 mapping
