@@ -2,6 +2,16 @@
 
 Running and speeding up local model servers on consumer Blackwell: llama.cpp, vLLM, speculative decoding, and offload.
 
+### CUDA-graph capture allocates beyond --mem-fraction-static: a fraction that fit yesterday can OOM at load after a stack upgrade
+
+**Symptom:** `sglang.launch_server` dies during startup with `torch.OutOfMemoryError: Tried to allocate 40.00 MiB` on a card where the same checkpoint served cleanly before. The arithmetic looks impossible: `--mem-fraction-static 0.85` on a 31.36 GiB card should budget ~26.7 GiB, yet the dying process reports 30.56 GiB allocated by PyTorch.
+
+**Cause:** the static fraction budgets weights plus the KV pool, not the whole process. CUDA-graph capture and runtime buffers allocate on top of it after weights load, and both scale with knobs you may be inheriting rather than choosing: graph capture is on by default with a ladder of batch sizes, and the context length defaults to the model config's maximum, which for Seed-OSS is 524,288. The same model at the same 0.85 fit on an older engine where graphs were off. Measured overage on the failing load: ~4.7 GiB beyond the static budget. Attribution caveat: the fix below changes three knobs together (fraction, context cap, graph batch cap); I did not isolate which dominates, and both capture and context sizing are implicated.
+
+**Fix:** for a 36B w4a16 on 32 GB: `--mem-fraction-static 0.80 --context-length 8192 --cuda-graph-max-bs 16`. Cap the context to what the workload needs instead of inheriting a 512K default; cap the graph batch ladder at your real concurrency. With that set the server loads clean and pushes 709 tok/s output on a 200-question gsm8k run at parallel 16. Rule of thumb: a load-time OOM that appears after an engine upgrade is a graph-capture or default-context suspect before it is a model problem.
+
+**Verified:** 2026-07-10 · RTX 5090 32GB · sglang main (0.0.0.dev51), torch 2.11.0, flashinfer 0.6.14 cu13, Hermes-4.3-36B w4a16 (compressed-tensors)
+
 ### serve a bias-modified Qwen2.5 in stock vLLM by re-badging it as LlamaForCausalLM
 
 **Claim:** a Qwen2.5 checkpoint that needs extra bias terms (for example learned steering vectors on `mlp.down_proj`) can run in stock transformers and stock vLLM at full speed, with no custom modelling code.

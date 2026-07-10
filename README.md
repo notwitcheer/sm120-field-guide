@@ -37,7 +37,7 @@ if that fails with `CUDA error: no kernel image is available for execution on th
 
 ## the guide
 
-78 entries across seven files, newest first in each.
+80 entries across seven files, newest first in each.
 
 ### [torch, kernels & training stacks](guide/torch-and-kernels.md) · 7 entries
 

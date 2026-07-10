@@ -2,6 +2,21 @@
 
 Compiler walls, environment archaeology and packaging traps that surface when research repos meet consumer Blackwell.
 
+### sglang from source now needs rustc AND protoc: the python package build compiles a gRPC crate
+
+**Symptom:** `uv pip install -e python` on an sglang checkout fails with `error: can't find Rust compiler`. Install Rust and it fails again, deeper: `cargo rustc --manifest-path ../rust/sglang-grpc/Cargo.toml` dies with ``Could not find `protoc` ``.
+
+**Cause:** sglang's python package now declares a setuptools-rust extension module (`[[tool.setuptools-rust.ext-modules]]` in `python/pyproject.toml`, target `sglang.srt.grpc._core`, built from `rust/sglang-grpc`). It is unconditional: there is no env flag to skip it, so every source install compiles the crate, and prost-build inside it shells out to the protobuf compiler. Wheel installs from PyPI never hit this; any from-source or editable install does.
+
+**Fix:** both tools install user-local, no sudo:
+
+    curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+    # protoc: grab the linux-x86_64 zip from protobuf releases, unzip to ~/.local/protoc
+    export PROTOC="$HOME/.local/protoc/bin/protoc"
+    PATH="$HOME/.cargo/bin:$HOME/.local/protoc/bin:$PATH" uv pip install -e python
+
+**Verified:** 2026-07-10 · RTX 5090 32GB · sglang main (0.0.0.dev51), rustc 1.97.0, protoc 35.1, uv 0.11.19, Python 3.12
+
 ### PyPI latex2sympy2 is broken on modern Python: install the Qwen2.5-Eval vendored 1.9.0 instead
 
 **Symptom:** `from .gen.PSParser import PSParser` raises `attempted relative import with no known parent package`, or antlr fails with `Could not deserialize ATN (expected 4)`, on Python 3.12/3.13. With uv, the resolve hard-fails outright.
