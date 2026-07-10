@@ -155,7 +155,7 @@ checkpointed-vs-baseline gradient diff at or below that floor. On this path the 
 and the patch matched it: all 7 step losses and every parameter gradient identical to the last
 bit. Anything worse than the floor means the replay is not reproducing the forward.
 
-**Verified:** 2026-07-09 · RTX 5090 32GB · SpecForge online mode, flex_attention TTT path, 25-step probe at 2048, rc=0
+**Verified:** 2026-07-09 · RTX 5090 32GB · 25-step probe, then 2026-07-10: a full 7,000-step night at 2048, rc=0, checkpoints healthy
 
 ### the draft-vocab mapping is keyed on max-length: resuming at a new length silently remaps the head's vocabulary
 
@@ -176,4 +176,27 @@ added a --vocab-mapping-path flag to SpecForge that bypasses regeneration; copyi
 file over the new cache key also works). The general rule: a resume that changes data
 parameters must reuse every artifact derived from data statistics, never regenerate them.
 
-**Verified:** 2026-07-09 · RTX 5090 32GB · SpecForge cache-key trace; 2048 resume runs with the pinned 1024 mapping
+**Verified:** 2026-07-09 cache-key trace; 2026-07-10 end-to-end: 7,000 steps resumed at 2048 on the
+pinned mapping, and the resulting head serves at parity on a fixed spec-decode eval (code 1.29x
+before and after, no acceptance collapse) · RTX 5090 32GB
+
+### max-length prices the token histogram, not the cap: doubling to 2048 cost 6% in step time
+
+**Claim:** raising --max-length 1024 → 2048 (with TTT gradient checkpointing on) changed
+average step time from ~3.5s to ~3.7s over a 7,000-step night — about 6% for a doubled cap.
+Budget nights by your dataset's token histogram, not by the cap you set.
+
+**Why it matters:** max-length is a truncation CAP, not a length. Most chat samples in a
+54K-sample agent-trace set are shorter than 1024 tokens, so most steps process exactly the
+same tokens under either cap; only the long tail pays more. The two costs that could have
+bitten stayed invisible: the checkpointing recompute (one extra draft forward per TTT step)
+and the longer teacher prefills both drown under the step's fixed costs — the teacher forward
+and a CPU-offloaded optimizer step. The corollary cuts the other way: if your dataset is
+mostly AT the cap (dense long documents), a doubled cap really does double the work. Check
+the histogram first.
+
+**How to apply:** before re-budgeting training nights around a max-length change, measure 20
+steps at the new setting (a throwaway output dir keeps the real run untouched) and multiply.
+Our 25-step probe predicted the full night within 3%.
+
+**Verified:** 2026-07-10 · RTX 5090 32GB · SpecForge online, nights of 7,000 steps at 1024 (6h50m) and 2048 (7h13m)

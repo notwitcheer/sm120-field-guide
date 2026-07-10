@@ -2,6 +2,29 @@
 
 The traps that make benchmark numbers wrong, and the guards that catch them. Most of these are hardware-agnostic; every one of them was hit and verified on a single RTX 5090. Harness code for many of the guards lives in [llm-bench-rig](https://github.com/notwitcheer/llm-bench-rig); published reports and corrections in the [rtx-5090-benchmarks](https://huggingface.co/datasets/witcheer/rtx-5090-benchmarks) dataset.
 
+### training-log metrics are single-sample noise: curve conclusions need fixed-config eval points
+
+**Symptom:** the acceptance metric in a training run's progress bar reads 0.25 at the end of
+one night and bounces between 0.09 and 0.25 when sampled at checkpoints through the next —
+which "shows" the model getting worse, then better, then worse, inside a run whose eval
+numbers are actually stable.
+
+**Cause:** the per-step metrics in a training progress bar (loss, accuracy, acceptance) are
+instantaneous values for THAT batch. At batch size 1 they are one conversation's difficulty,
+not a trend: an easy sample prints 0.36, a hard one 0.09, and any point you quote from the
+log is a lottery draw. It gets worse when a data parameter changes mid-run (we doubled
+max-length between nights): the metric's own distribution shifts, so even a smoothed log
+curve is no longer comparing like with like.
+
+**Fix:** put curve points on a FIXED eval, not the log: same engine config, same prompts,
+same decode settings, only the checkpoint changes (ours: sglang EAGLE3, chain 3/1/4, greedy,
+256 tokens, three fixed workloads — step-7000 vs step-14000 is then a real comparison). Log
+metrics are for spotting divergence during the night, nothing else. And when a run parameter
+changes mid-training, annotate the regime change on every curve you publish; the points
+before and after it carry a confound no smoothing removes.
+
+**Verified:** 2026-07-10 · RTX 5090 32GB · SpecForge online training log vs fixed sglang smoke, steps 7000/14000
+
 ### per-op VRAM from nvidia-smi is polluted by PyTorch's caching allocator
 
 **Symptom:** every operation after the first large one reports the same flat VRAM number from nvidia-smi. In a resolution sweep, every cell after one 2048² image generation read 31.7GB, including a 512² generation that genuinely needs about 20GB.

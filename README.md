@@ -37,7 +37,7 @@ if that fails with `CUDA error: no kernel image is available for execution on th
 
 ## the guide
 
-76 entries across seven files, newest first in each.
+78 entries across seven files, newest first in each.
 
 ### [torch, kernels & training stacks](guide/torch-and-kernels.md) · 7 entries
 
@@ -66,7 +66,7 @@ if that fails with `CUDA error: no kernel image is available for execution on th
 - same-family MoE vs dense at the same quant: 2.4× prefill, 3.5× decode
 - GBNF-structured chain-of-thought stops rumination
 
-### [training draft heads on one card](guide/drafter-training.md) · 8 entries
+### [training draft heads on one card](guide/drafter-training.md) · 9 entries
 
 - EAGLE-3 offline training stores the teacher's brain scan: ~41KB per token, terabytes per recipe
 - transformers decompresses 4-bit compressed-tensors on the first forward: big teachers OOM after loading fine
@@ -76,6 +76,7 @@ if that fails with `CUDA error: no kernel image is available for execution on th
 - porting a llama-family arch to an engine: never derive head_dim, and reuse the maintained twin
 - gradient checkpointing a TTT unroll with a mutable KV cache: rebuild the cache per replay
 - the draft-vocab mapping is keyed on max-length: resuming at a new length silently remaps the head's vocabulary
+- max-length prices the token histogram, not the cap: doubling to 2048 cost 6% in step time
 
 ### [quantization & fitting models in VRAM](guide/quantization.md) · 8 entries
 
@@ -97,8 +98,9 @@ if that fails with `CUDA error: no kernel image is available for execution on th
 - CUDA 13.x miscompiles SOFT_MAX for sm_120, and CUDA 12.8 needs a glibc 2.41 header patch
 - never .resolve() a path from the HuggingFace cache
 
-### [honest measurement](guide/measurement.md) · 25 entries
+### [honest measurement](guide/measurement.md) · 26 entries
 
+- training-log metrics are single-sample noise: curve conclusions need fixed-config eval points
 - per-op VRAM from nvidia-smi is polluted by PyTorch's caching allocator
 - a parallel-decode speedup is only a consumer win if it is memory-cheap
 - the agent harness is a first-class variable: it can invert a model ranking
