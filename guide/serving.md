@@ -2,6 +2,63 @@
 
 Running and speeding up local model servers on consumer Blackwell: llama.cpp, vLLM, speculative decoding, and offload.
 
+### sglang 0.5.14 cannot serve a hybrid-GDN model in AWQ: fp16 crashes on the first request, bf16 loads and outputs garbage
+
+**Symptom:** two different failures on the same Qwen3.6-27B AWQ artifact that serves perfectly on vLLM. At the default fp16 the server reports ready, then dies on the first prefill inside `sglang/srt/layers/attention/linear/gdn_backend.py`: `RuntimeError: Index put requires the source and destination dtypes match, got BFloat16 for the destination and Half for the source`, followed by `SIGQUIT received`. Forcing `--dtype bfloat16` gets past the crash: the server loads clean, reports `Using awq_marlin kernel`, answers requests, and the output is degenerate. MMLU per-subject came back at 2 to 12% with most responses unparseable, against 87.5% for the same artifact on vLLM 0.21.
+
+**Cause:** the GDN linear-attention backend hard-codes its `conv_states` buffer to bf16, so an fp16 serve writes Half sources into a BFloat16 destination on the first request. The bf16 path loads but produces numerically corrupt output on this arch; not root-caused further here. Marlin itself is healthy on sm_120 in both engines, so this is an engine-path wall, not a quant or kernel problem.
+
+**Fix:** none inside sglang 0.5.14; serve hybrid-GDN AWQ on vLLM (awq_marlin, fp16, works as expected). The transferable lesson: a "server ready" health check does not catch the degenerate-output mode. Fire one cheap sanity generation and read it before burning a multi-hour eval suite on a fresh engine+model+quant combination.
+
+**Verified:** 2026-07-16 · RTX 5090 32GB · sglang 0.5.14, torch 2.11.0+cu130 vs vLLM 0.21.0, Qwen3.6-27B AWQ int4 g128
+
+### unsloth NVFP4 checkpoints with a quantized lm_head fail to load on vLLM 0.21.0; fixed in 0.25.1
+
+**Symptom:** serving an as-shipped NVFP4 (compressed-tensors) checkpoint dies at engine init with `ValueError: There is no module or parameter named 'lm_head.weight_scale' in Qwen3_5ForCausalLM. The available parameters belonging to lm_head (ParallelLMHead) are: {'lm_head.weight'}`.
+
+**Cause:** vLLM 0.21's `ParallelLMHead` does not accept quantized lm_head parameters from compressed-tensors checkpoints; the loader tries to place `lm_head.weight_scale` into a module that only exposes `lm_head.weight`.
+
+**Fix:** on 0.21.0, dequantize the lm_head to bf16 in the checkpoint (keep the originals as `.bak`). On vLLM 0.25.1 the as-shipped checkpoint loads with no workaround, picks `FlashInferCutlassNvFp4LinearKernel` for the NVFP4 GEMM, auto-resolves an FP8 KV cache on sm120, and decodes at roughly 60 tok/s at batch 1. One install note for 0.25.1: pip dies in `ResolutionImpossible` on its cuda-tile/cuda-toolkit dependency pins; `uv pip install vllm==0.25.1` resolves the same set without complaint.
+
+**Verified:** 2026-07-15 · RTX 5090 32GB · vLLM 0.21.0 (fails) and 0.25.1 (loads), unsloth Qwen3.6-27B-NVFP4
+
+### the flashinfer serving env for sm_120: arch list, PATH for ninja, and MAX_JOBS on first JIT
+
+**Symptom:** three separate engine-init deaths on vLLM+flashinfer, each with its own trigger. (1) `RuntimeError: No supported CUDA architectures found for major versions [12].` (2) a scripted `~/venv/bin/vllm serve` by absolute path dies during warmup even though the flashinfer kernels are already JIT-cached. (3) the first serve on a fresh flashinfer version dies with `ninja ... returned non-zero exit status 137` while compiling `fp4_gemm_cutlass_sm120`.
+
+**Cause:** (1) flashinfer's arch selection does not enumerate compute capability 12.x unless told explicitly. (2) the JIT shells out to `ninja`, which lives in the venv's `bin/`; an absolute-path invocation does not inherit it, and the JIT verifies via ninja even on cached kernels. (3) ninja defaults to nproc-wide parallelism: about 12 concurrent nvcc instances at roughly 6GB each exceed a 64GB box, and the OOM killer returns 137.
+
+**Fix:** the env block that ended up in every working serve script on this box:
+
+    export FLASHINFER_CUDA_ARCH_LIST=12.0f
+    export PATH="$HOME/<venv>/bin:$PATH"
+    export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+    export MAX_JOBS=4        # first serve on a fresh flashinfer version only
+
+Note the `f` suffix (family-conditional arch; it also appears in flashinfer's cache paths as `120f`). This is the serving-side sibling of the spec-decode workaround already in this guide (`VLLM_USE_FLASHINFER_SAMPLER=0`): that one avoids the sampler JIT entirely, this one makes the JIT work.
+
+**Verified:** 2026-07-14/15 · RTX 5090 32GB · vLLM 0.21.0 + flashinfer 0.6.8, vLLM 0.25.1 + flashinfer 0.6.13
+
+### sglang silently floors --mem-fraction-static at the weight footprint
+
+**Symptom:** asking sglang for `--mem-fraction-static 0.85` on a model whose weights alone are ~0.80 of VRAM behaves as expected, but asking for less than the weight footprint does not error: you silently get the floor, and cuda-graph capture then allocates its ~120MB on top of a budget you did not think you had set.
+
+**Cause:** 0.5.14 clamps the effective static fraction to at least the weight footprint rather than rejecting an impossible request.
+
+**Fix:** on 32GB cards compute the weight footprint first and set the fraction for headroom above it, then watch the `avail_mem` progression in the load log to confirm the number you asked for is the number you got. A 27B AWQ teacher plus an EAGLE-3 trainer co-resident used 0.72 to leave ~10.5GB free at graph-capture time.
+
+**Verified:** 2026-07-12 · RTX 5090 32GB · sglang 0.5.14, 36B and 27B AWQ teachers
+
+### pin HF_HUB_OFFLINE=1 for any multi-hour eval, or a Hub outage can kill the run
+
+**Symptom:** a 2.5-hour quality suite died at the 149-minute mark with `HfHubHTTPError: Server error '504 Gateway Timeout'` from `datasets.load_dataset("cais/mmlu", ...)`, despite every dataset being fully cached locally.
+
+**Cause:** `datasets` re-validates against the Hub on every `load_dataset` call even when the cache is complete, so a Hub outage anywhere inside a long suite is a run-killer.
+
+**Fix:** after confirming the suite's datasets are cached, `export HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1`. The retake logged "Using the latest cached version of the dataset" per subject and completed rc=0. Related download-side pattern: large checkpoint pulls that stall repeatedly can be finished by a supervisor loop that kills and restarts `hf download` whenever the byte count is unchanged for 60s (resume does the rest), with `HF_HUB_DOWNLOAD_TIMEOUT=30`.
+
+**Verified:** 2026-07-16 · RTX 5090 32GB · huggingface_hub outage window, cais/mmlu
+
 ### CUDA-graph capture allocates beyond --mem-fraction-static: a fraction that fit yesterday can OOM at load after a stack upgrade
 
 **Symptom:** `sglang.launch_server` dies during startup with `torch.OutOfMemoryError: Tried to allocate 40.00 MiB` on a card where the same checkpoint served cleanly before. The arithmetic looks impossible: `--mem-fraction-static 0.85` on a 31.36 GiB card should budget ~26.7 GiB, yet the dying process reports 30.56 GiB allocated by PyTorch.

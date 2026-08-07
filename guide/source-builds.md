@@ -2,6 +2,26 @@
 
 Compiler walls, environment archaeology and packaging traps that surface when research repos meet consumer Blackwell.
 
+### nvcc 13.3 refuses gcc 15: CUDA configure hard-fails on stock Ubuntu 26.04
+
+**Symptom:** a CMake CUDA project (hit on whisper.cpp) dies at configure time inside `CMakeDetermineCUDACompiler.cmake`: `error: #error -- unsupported GNU version! gcc versions later than 14 are not supported! The nvcc flag '-allow-unsupported-compiler' can be used to override this version check...` then `Configuring incomplete, errors occurred!` and a dangling `gmake: *** No rule to make target 'Makefile'`.
+
+**Cause:** Ubuntu 26.04 ships gcc 15.2.0 as the default host compiler; CUDA 13.3's host_config.h caps supported GNU at 14. The compiler-id probe fails before any project code compiles.
+
+**Fix:** install `g++-14` alongside and pin it as the CUDA host compiler; a from-source llama.cpp CUDA build on the same box completes 100% with `-- CUDA host compiler is GNU 14.3.0`. Alternatives, in descending order of sanity: build the project against a coexisting cuda-12.8 toolkit (parakeet.cpp built clean that way on the same day, same box), or `-allow-unsupported-compiler` if you enjoy debugging miscompiles. Related notes from the same builds: ggml silently rewrites `120` to `120a` in `CMAKE_CUDA_ARCHITECTURES` (do not hand-pin 120 and expect it to stick), and two CUDA toolkits coexisting (12.8 + 13.3) is a perfectly workable state as long as every lane pins its own `CUDA_HOME` and nothing trusts the `/usr/local/cuda` symlink.
+
+**Verified:** 2026-06-10 · RTX 5090 32GB · Ubuntu 26.04, nvcc 13.3.33 vs gcc 15.2.0, g++-14 14.3.0, cmake 4.2.3
+
+### a CUDA build can pass every health check while running on CPU: assert the VRAM footprint after serve
+
+**Symptom:** a docker-staged llama.cpp fork (custom CUDA kernels, `CUDA_ARCHITECTURES='89-real;120-real'`) builds clean, the copied binaries serve, generation works, benchmarks run. The only tell: VRAM usage is ~2MiB where the model should hold 9 to 11GB.
+
+**Cause:** the image's staging step bundled cublas/cudart/ggml but not NCCL. `libggml-cuda.so` links `libnccl.so.2`; when the loader can't resolve it, llama.cpp silently degrades to CPU instead of failing. `ldd libggml-cuda.so` shows `libnccl.so.2 => not found`. Two extra traps while fixing it: plain `docker cp` of `libnccl.so.2` copies the symlink (dangling on the host) rather than the file, so you need `docker cp -L`; and `docker run` of an nvidia/cuda base image prepends an entrypoint banner that pollutes command substitution, so extract files with `docker create` + `docker cp` instead.
+
+**Fix:** `cid=$(docker create nvidia/cuda:13.0.2-devel-ubuntu24.04); docker cp -L "$cid:/usr/lib/x86_64-linux-gnu/libnccl.so.2" <bindir>/`, re-run `ldd` until everything resolves, and adopt the rule permanently: after any serve, assert the expected VRAM footprint (`nvidia-smi --query-gpu=memory.used`) before trusting a single number the server produces. On the third attempt the server came up genuinely GPU-resident (`CUDA0: NVIDIA GeForce RTX 5090`, ARCHS 890,1200).
+
+**Verified:** 2026-08-04 · RTX 5090 32GB · llama.cpp fork built in docker (CUDA 13.0.2 image), served on host
+
 ### sglang from source now needs rustc AND protoc: the python package build compiles a gRPC crate
 
 **Symptom:** `uv pip install -e python` on an sglang checkout fails with `error: can't find Rust compiler`. Install Rust and it fails again, deeper: `cargo rustc --manifest-path ../rust/sglang-grpc/Cargo.toml` dies with ``Could not find `protoc` ``.

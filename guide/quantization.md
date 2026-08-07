@@ -2,6 +2,26 @@
 
 Which quantization formats actually pay on consumer Blackwell (sm_120), and the arithmetic that decides whether a model fits a 32GB card at all. Short version: mature int4 (AWQ/Marlin, Q4_K_M) beats the FP4 headline formats for decoding, FP4's compute win is real only in compute-bound regimes, and a fit-wall is provable from parameter count before you download anything.
 
+### 2-bit KV quantization destroys mid-context recall while sink and recent bands stay perfect: report recall by region
+
+**Symptom:** a needle-in-haystack sweep against a KV arena that keeps sink (512 tokens) and recent (2048 tokens) bands at full precision while quantizing the middle to int2: at ~5.7K prompt tokens, needles placed in the int2 band were found 0/6 times where an f16 control found 6/6 at the same token budget. Needles in the recent-hp band: 4/4 for both. The quantized band, not the model or the probe, is what forgets.
+
+**Cause:** int2 KV of middle-context blocks loses the retrieval signal for exact strings; attention still reads the full-precision sink and recent windows fine, which is exactly what the arena design promises. One subtlety: the hp/int2 boundary is soft. A needle sitting ~30 tokens inside the nominal recent-hp boundary still failed both runs; within tens of tokens of the boundary, treat recall as int2-grade.
+
+**Fix:** three protocol rules for anyone evaluating KV quantization. Run the f16 control at the same token budget or failures cannot be attributed. Report needle results per region (sink/quantized/recent), never per depth fraction, because depth is meaningless without the arena geometry. And for agent/RAG use on such a cache, re-inject facts you need verbatim near the tail rather than trusting mid-context storage. Sidebar: the whole sweep ran CPU-only (`CUDA_VISIBLE_DEVICES="" -ngl 0`) while the GPU stayed in service for another lane; recall probes are correctness-only, so CPU is a free venue, and the scary-looking `ggml_cuda_init: failed to initialize CUDA` line on a CUDA build with the device masked is benign.
+
+**Verified:** 2026-07-16 · RTX 5090 box (CPU run) · llama.cpp OSCAR build, qwen3-4b, HP_SINK=512 HP_RECENT=2048
+
+### a perplexity ladder ordering can be an artifact of chunk size
+
+**Symptom:** a K-quant ladder measured at `-c 4096` over a 34-chunk sample produced a non-physical ordering: a lower-bit quant "beating" Q8_0.
+
+**Cause:** chunked large-context perplexity over few chunks is a small-sample estimator; orderings within ~1% are noise, and the chunking geometry itself shifts the estimate.
+
+**Fix:** before publishing any "quant X beats higher-precision Y" perplexity claim, re-run both rungs at the standard `-c 512` full-corpus stride with the same binary and corpus. If the ordering flips or the gap collapses, it was the estimator, not the quant.
+
+**Verified:** 2026-08-04 · RTX 5090 32GB · llama.cpp, wikitext-2, Q8_0 vs Q3_K_M
+
 ### real-FP4 (QuTLASS MXFP4) delivers its 4x at the GEMM and loses 3-4x at the token
 
 **Claim:** the academic real-FP4 path (QuTLASS / MR-GPTQ, arXiv 2509.23202) runs on a consumer RTX 5090 (sm_120a), and its claimed 4x is real, but only in the compute-bound regime. QuTLASS's own sm_120 GEMM benchmark on Qwen3-8B's gate+up shape (MXFP4 vs bf16, TFLOP/s) crosses 4x by batch 128 and peaks around 5.7-6x. End-to-end decode is the opposite: Qwen3-8B batch-1 decode measured 20.4 tok/s vs 78.6 for bf16 (0.26x, and 3-4x slower across batches 1/8/32) at roughly 2x the VRAM (32.4 vs 17.1GB).

@@ -2,6 +2,36 @@
 
 The traps that make benchmark numbers wrong, and the guards that catch them. Most of these are hardware-agnostic; every one of them was hit and verified on a single RTX 5090. Harness code for many of the guards lives in [llm-bench-rig](https://github.com/notwitcheer/llm-bench-rig); published reports and corrections in the [rtx-5090-benchmarks](https://huggingface.co/datasets/witcheer/rtx-5090-benchmarks) dataset.
 
+### a +0.3% daily-canary delta is not a finding: interleave arms, rotate order, spend reps
+
+**Symptom:** a daily speed canary (fixed model, greedy 64-token decode) read 888.73 tok/s on one day's llama.cpp build and 891.47 on the next. Real speedup from a CUDA commit in between, or noise?
+
+**Cause:** two single samples taken on different days confound build, thermal state, clock behaviour and plain run-to-run variance. Diffing them proves nothing in either direction.
+
+**Fix:** the protocol that settled it: rebuild both exact SHAs, stop the resident server, and interleave reps A,B,A,B in one session (5 per arm): 887.43±0.75 vs 889.06±1.16, suggestive but not conclusive. Escalate by building arm C at the single suspect CUDA commit between them, then run 50 reps per arm with the within-cycle order rotated every rep, because a fixed A,B,C order confounds arm with "ran third while the card was hottest". Verdict: 888.28±1.42 / 888.63±1.03 / 888.45±1.30. The 2.7 tok/s delta was noise; no commit in the window changed sm_120 decode. The economics are the point: each rep costs about a second, so 150 reps bought certainty for three minutes of measurement. Spend reps, not arguments. Two guards worth stealing: verify the checkout SHA before building each arm (a depth-1 fetch of a wrong ref fails silently), and a bash footgun met live: under `set -u`, `local a=$1 b=$AB/$a` dies, because bash expands every word of a `local` statement before assigning any of them; keep `local` declarations on separate lines.
+
+**Verified:** 2026-07-25 · RTX 5090 32GB · llama.cpp 67b9b0e7 vs c588c4f4 vs c5a4a0bb, CUDA 13.2
+
+### the first prompt after server spin-up contaminates a baseline: one warmup outlier moved a mean 9%
+
+**Symptom:** in a spec-decode release bench, base/prose read 54.8 tok/s while every sibling base workload sat at 59.4 to 59.6, on the same engine and the same decode path. Every prose speedup ratio in the table was inflated by it (a 1.29x cell was really ~1.18x against a clean base).
+
+**Cause:** the first request after spin-up pays compile, allocation and cache warmup: 7.32s for 256 tokens against 4.29s for the seven prompts that followed. With only 8 prompts per cell, one 70%-slower sample shifts the mean by ~9%.
+
+**Fix:** fire one discarded warmup request per config before timing, or report medians. And cross-check any cell whose base deviates from its sibling workloads: same engine and decode path means base rates should agree to under 1%, so a divergent base is a measurement bug until proven otherwise.
+
+**Verified:** 2026-08-07 · RTX 5090 32GB · sglang 0.5.14 release bench, 8 prompts/cell
+
+### "prompt cache off" wasn't: repeat-run latencies are not independent samples
+
+**Symptom:** a needle-recall sweep launched llama-server with `--cache-ram 0` (comment in the script: "prompt cache OFF") and ran each probe twice. Run 1 took 307 to 597s per probe; run 2 took 55 to 61s. A ~10x gap on identical prompts.
+
+**Cause:** `--cache-ram 0` limits the RAM prompt-cache, but same-slot KV prefix reuse for an identical prompt still short-circuits most of the prefill.
+
+**Fix:** recall results (found / not found) are unaffected, but only run-1 latencies measure prefill. Never average repeat runs into a latency number, and never claim "cache disabled" without checking the run-2 to run-1 time ratio: if it is far below 1, some reuse survived your flags.
+
+**Verified:** 2026-07-16 · RTX 5090 (CPU-only run, -ngl 0) · llama.cpp
+
 ### training-log metrics are single-sample noise: curve conclusions need fixed-config eval points
 
 **Symptom:** the acceptance metric in a training run's progress bar reads 0.25 at the end of

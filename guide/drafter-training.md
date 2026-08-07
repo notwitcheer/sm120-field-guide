@@ -4,6 +4,36 @@ Training an EAGLE-3 speculative-decoding draft head needs the teacher's internal
 
 Stack used throughout: SpecForge (base `357a97e`) with the sglang target backend, sglang 0.5.14, torch 2.11+cu130, teacher served 4-bit (AWQ, compressed-tensors format).
 
+### accept-length saturates long before the epoch ends: put a cheap fixed-eval point on every night
+
+**Symptom:** a 54K-step single-GPU online EAGLE-3 run (nightly 7000-step blocks) looked like it was still training, but the fixed-eval smoke curve was flat from step 14000: prose accept-len 1.38 at 14000, 21000, 28000, 42000, 49000 and 54000, identical to two decimals; code oscillating 1.55 to 1.68 with no trend. The full release bench agreed (step 21000 vs 54000: 1.40x/1.41x/1.53x/1.30x vs 1.38x/1.38x/1.57x/1.29x across prose/code/repetitive/chat). Five nights of GPU time, roughly 35 hours, bought nothing.
+
+**Cause:** batch-size-1 online training over a fixed 54K-sample set converges the draft head within the first ~40% of one epoch; the remaining steps re-walk data the head already fits.
+
+**Fix:** run one cheap fixed-config eval point after every night (same engine config, same prompts, greedy, only the checkpoint changes; ~minutes). Two flat successive points means the release bench will be flat too; stop, or keep going only for bookkeeping reasons you can name. Corollary for disk: head checkpoints at save-interval 2000 are ~7.3GB each; once the curve is flat, keep curve points only.
+
+**Verified:** 2026-07-17 · RTX 5090 32GB · SpecForge t087 lane, 36B AWQ teacher, nightly smokes Jul 9-17
+
+### a bigger draft tree can raise acceptance and still lose: select spec-decode configs by tok/s
+
+**Symptom:** tree-5-8-16 beat tree-3-4-8 on accept-length on every workload (up to 2.22 vs 2.06 on repetitive text) and lost on tok/s everywhere (98.1 vs 103.5 tok/s on the same cell). The inversion held across two different teachers (36B and 27B AWQ), all checkpoints, all four workloads.
+
+**Cause:** 5 steps × top-8 × 16 draft tokens raises the draft+verify cost per accepted token faster than acceptance grows; on one 32GB card there is no spare compute to hide the overhead.
+
+**Fix:** accept-length is a diagnostic, not the objective. Select the serving config by measured tok/s on your workloads; use accept-len only to explain why a config won or lost, and keep the standing sanity gate that speedup must be ≤ accept-len on every cell.
+
+**Verified:** 2026-08-07 · RTX 5090 32GB · sglang 0.5.14, EAGLE-3 heads for 36B AWQ (t087) and Gemma-3-27B-it AWQ
+
+### multi-night training: pin the vocab-mapping file across every resume, and warm it with a shakedown
+
+**Symptom:** SpecForge auto-generates the draft-vocab mapping and caches it under a hash keyed on run parameters including max-length. On `--resume`, any parameter drift regenerates a different mapping and the drafter silently trains against remapped vocab ids: the silent-remap trap already in this guide, with a resume-specific bite.
+
+**Fix, three parts.** (1) pass `--vocab-mapping-path` pinned to night 1's generated file on every continuation night, and hard-abort the night if the file is missing. (2) before arming night 1 on a new teacher, run a 3-step shakedown with parameters IDENTICAL to the night script into a throwaway output dir: it proves the whole sm_120 path (teacher loads, steps run, no OOM) and, because the cache key hashes the run params, it leaves exactly the mapping file night 1 will look up. (3) know that `--max-num-steps` is an ABSOLUTE global-step cap under `--resume` (restored from `training_state.pt`): arming "14000" after a 7000-step night trains 7000 more steps, not 14000, and a cap at or below the current step exits after zero. Arm nights as latest+N, clamped to the epoch end.
+
+For the record, the VRAM regime that fits a 27B AWQ teacher plus trainer in 32GB: sglang `mem-fraction-static 0.733`, `context-length 2048`, `--optimizer-cpu-offload`, `--draft-embedding-cpu`, `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`, batch 1, max-length 1024.
+
+**Verified:** 2026-08-05/07 · RTX 5090 32GB · SpecForge train_eagle3 + sglang 0.5.14, Gemma-3-27B-it-AWQ (two clean unattended nights after a 2m26s shakedown PASS)
+
 ### EAGLE-3 offline training stores the teacher's brain scan: ~41KB per token, terabytes per recipe
 
 **Claim:** offline hidden-state extraction for a hidden-size-5120 teacher costs ~41KB of disk

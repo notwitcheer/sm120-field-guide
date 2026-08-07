@@ -37,7 +37,7 @@ if that fails with `CUDA error: no kernel image is available for execution on th
 
 ## the guide
 
-80 entries across seven files, newest first in each.
+95 entries across seven files, newest first in each.
 
 ### [torch, kernels & training stacks](guide/torch-and-kernels.md) · 7 entries
 
@@ -49,8 +49,13 @@ if that fails with `CUDA error: no kernel image is available for execution on th
 - the working Blackwell training stack: Triton bundles its own ptxas, bitsandbytes 4-bit works, vLLM quant is the only piece that needs a system toolkit
 - RTX 50-series first hour: Secure Boot off, the -open driver variant, CUDA from NVIDIA's own repo
 
-### [serving & inference](guide/serving.md) · 14 entries
+### [serving & inference](guide/serving.md) · 19 entries
 
+- sglang 0.5.14 cannot serve a hybrid-GDN model in AWQ: fp16 crashes on the first request, bf16 loads and outputs garbage
+- unsloth NVFP4 checkpoints with a quantized lm_head fail to load on vLLM 0.21.0; fixed in 0.25.1
+- the flashinfer serving env for sm_120: arch list, PATH for ninja, and MAX_JOBS on first JIT
+- sglang silently floors --mem-fraction-static at the weight footprint
+- pin HF_HUB_OFFLINE=1 for any multi-hour eval, or a Hub outage can kill the run
 - serve a bias-modified Qwen2.5 in stock vLLM by re-badging it as LlamaForCausalLM
 - one oversized JSON-schema field silently disables ALL tool-calling grammar in llama.cpp
 - "thinking off" is model-specific: send every suppression key, serve with --jinja, verify by token counts
@@ -66,8 +71,11 @@ if that fails with `CUDA error: no kernel image is available for execution on th
 - same-family MoE vs dense at the same quant: 2.4× prefill, 3.5× decode
 - GBNF-structured chain-of-thought stops rumination
 
-### [training draft heads on one card](guide/drafter-training.md) · 9 entries
+### [training draft heads on one card](guide/drafter-training.md) · 12 entries
 
+- accept-length saturates long before the epoch ends: put a cheap fixed-eval point on every night
+- a bigger draft tree can raise acceptance and still lose: select spec-decode configs by tok/s
+- multi-night training: pin the vocab-mapping file across every resume, and warm it with a shakedown
 - EAGLE-3 offline training stores the teacher's brain scan: ~41KB per token, terabytes per recipe
 - transformers decompresses 4-bit compressed-tensors on the first forward: big teachers OOM after loading fine
 - FSDP allocates gradient storage for frozen params: a vocab × hidden OOM in backward is the tell
@@ -78,8 +86,10 @@ if that fails with `CUDA error: no kernel image is available for execution on th
 - the draft-vocab mapping is keyed on max-length: resuming at a new length silently remaps the head's vocabulary
 - max-length prices the token histogram, not the cap: doubling to 2048 cost 6% in step time
 
-### [quantization & fitting models in VRAM](guide/quantization.md) · 8 entries
+### [quantization & fitting models in VRAM](guide/quantization.md) · 10 entries
 
+- 2-bit KV quantization destroys mid-context recall while sink and recent bands stay perfect: report recall by region
+- a perplexity ladder ordering can be an artifact of chunk size
 - real-FP4 (QuTLASS MXFP4) delivers its 4x at the GEMM and loses 3-4x at the token
 - NVFP4 in vLLM is the only quant that will not run out of the box, and it still loses to AWQ int4
 - the home-lab fit gate: bits-per-weight and KV-at-headline-context, provable before downloading
@@ -89,8 +99,10 @@ if that fails with `CUDA error: no kernel image is available for execution on th
 - NVFP4 GGUFs win prefill by a third and decode by almost nothing
 - expert-pruning (REAP) is a VRAM play, not a speed play
 
-### [building from source on sm_120](guide/source-builds.md) · 6 entries
+### [building from source on sm_120](guide/source-builds.md) · 8 entries
 
+- nvcc 13.3 refuses gcc 15: CUDA configure hard-fails on stock Ubuntu 26.04
+- a CUDA build can pass every health check while running on CPU: assert the VRAM footprint after serve
 - PyPI latex2sympy2 is broken on modern Python: install the Qwen2.5-Eval vendored 1.9.0 instead
 - torch from an --index-url replaces PyPI, torchaudio must match torch's CUDA ABI, and 2023-era audio stacks need three shims
 - llama.cpp from master fails to build headless: disable the embedded web UI, and -no-cnv is gone
@@ -98,8 +110,11 @@ if that fails with `CUDA error: no kernel image is available for execution on th
 - CUDA 13.x miscompiles SOFT_MAX for sm_120, and CUDA 12.8 needs a glibc 2.41 header patch
 - never .resolve() a path from the HuggingFace cache
 
-### [honest measurement](guide/measurement.md) · 26 entries
+### [honest measurement](guide/measurement.md) · 29 entries
 
+- a +0.3% daily-canary delta is not a finding: interleave arms, rotate order, spend reps
+- the first prompt after server spin-up contaminates a baseline: one warmup outlier moved a mean 9%
+- "prompt cache off" wasn't: repeat-run latencies are not independent samples
 - training-log metrics are single-sample noise: curve conclusions need fixed-config eval points
 - per-op VRAM from nvidia-smi is polluted by PyTorch's caching allocator
 - a parallel-decode speedup is only a consumer win if it is memory-cheap
