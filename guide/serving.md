@@ -2,6 +2,36 @@
 
 Running and speeding up local model servers on consumer Blackwell: llama.cpp, vLLM, speculative decoding, and offload.
 
+### q4_0 KV cache is a decode tax at depth, not a quality question: 17 to 23% slower against a 16k prefix on two 27B/31B models
+
+**Symptom:** `--cache-type-k q4_0 --cache-type-v q4_0` looks nearly free on a short-prompt benchmark (59.6 vs 63.1 tok/s on Qwen3.8-27B Q6_K, 61.6 vs 75.6 on Gemma 4 31B Q4_0), then a coding agent with a 16k-token system prompt decodes far slower than the number you wrote down.
+
+**Cause:** the KV dequant sits on the attention path, so its cost scales with how much cache attention reads per token. Measured decoding against a cached 16k prefix (`cache_prompt` warm, p50 of 8): Qwen 50.4 vs 60.5 tok/s at f16 KV (-17%), Gemma 48.0 vs 62.3 (-23%). `q8_0/q8_0` costs 1 to 5 tok/s and saves 0.9 to 2.6 GiB at 32k ctx; q4_0 saves 1.4 to 4.1 GiB. A 40-item GPQA-diamond think-off spot check on base / q8 / q4 moved by at most 2 items on both models, so at this sample the cost is speed, not answers.
+
+**Fix:** treat q8_0 KV as the memory lever and q4_0 KV as a last resort; if you need the extra gigabytes, take a smaller quant of the weights instead. Measure any KV-cache change against a long prefix, never on an empty-prompt llama-bench line. Full six-set tables per model in the llm-bench-rig `reports/recipes/` pages.
+
+**Verified:** 2026-09-09 · RTX 5090 32GB · llama.cpp b10371, ctx 32768, `--flash-attn on`, Qwen3.8-27B Q6_K and Gemma 4 31B Q4_0 (QAT)
+
+### expert offload on a box with less RAM than the model file: the page-cache edge makes prefill-at-depth swing 2.7x between identical runs
+
+**Symptom:** the same `llama-bench -d 0,8192,32768` sweep on a 125B MoE (78.9 GB GGUF, `--n-cpu-moe 28`, 59 GB system RAM) returned pp512 at 8k depth of 356, 710, 266, 709 and 265 tok/s across five passes on an identical build and flag set. tg128 at zero depth was 52.5 every time, so nothing looked broken.
+
+**Cause:** the GGUF is memory-mapped; at N=28 about 56 GB of experts are expected to live in RAM on a 59 GB box. Sampling the process's major page faults every 2 s during a slow pass: 736,000 faults with MemFree under 0.5 GB throughout. The experts were being evicted and re-read from NVMe mid-run, and prefill at depth (the phase that touches the most experts per unit time) paid first; decode at 32k moved with it (41 vs 46 tok/s). The same probe at N=22 (28.5 GiB on the GPU, ~50 GB in RAM) took 7,500 faults and every depth number repeated to within 1 tok/s.
+
+**Fix:** when file size is close to system RAM, moving more experts onto the GPU protects prefill as well as decode; pick the offload point with the RAM side in mind, not only VRAM. Before quoting any prefill-at-depth number from an offload run, read `/proc/<pid>/stat` field 12 (majflt) at start and end; a six-figure delta means the number is a cache state, not a measurement. A 96 GB box would not see this at all.
+
+**Verified:** 2026-09-09 · RTX 5090 32GB, 59 GB RAM · llama.cpp b10853, Qwen3.8-Flash-Next UD-Q2_K_XL (3-shard GGUF)
+
+### the `--n-cpu-moe` optimum leaves ~3.5 GiB of VRAM free: the last rung that loads is slower, and the one after fails to load
+
+**Symptom:** stepping `--n-cpu-moe` down (more experts on the GPU) gains decode speed near-linearly, then the fullest rung that still loads is slower than the one before it, and the next rung dies at load with a bare `ggml-cuda.cu:108: CUDA error` and a core dump instead of an out-of-memory message.
+
+**Cause:** measured on a 125B/10B-active MoE: N=44 33.8 tok/s (8.2 GiB), 40 42.1, 36 44.8, 32 48.5, 28 52.5, 26 54.6, 24 57.0, **22 59.7 (28.5 GiB)**, 20 50.2 (30.3 GiB), 18 fails. At 30.3 GiB the allocator squeezes the compute buffers and KV cache and decode drops 16%. A 127B MoE (Ling-3.0-flash Q3_K_M) measured in August peaked at 27.5 GiB with the same shape. The load failure surfaces as a generic CUDA error, not an OOM string, so a naive `grep -i "out of memory"` on the stderr misses it.
+
+**Fix:** run the ladder open-ended from a safe high N downwards until decode drops or the load fails, then back up one rung; do not stop at a preset floor (the first pass here stopped at 28 and published a 13% lower headline). Rule of thumb for a 32 GB card: the optimum is the last rung that leaves about 3.5 GiB free. Per-card points fall out of the same ladder (16 GB: N=40, 24 GB: N=28 for this model). Template with per-point VRAM sampling: `moe-offload-treatment.sh` in the llm-bench-rig capsule scripts.
+
+**Verified:** 2026-09-08/09 · RTX 5090 32GB · llama.cpp b10853 master worktree, Qwen3.8-Flash-Next UD-Q2_K_XL; Ling-3.0-flash Q3_K_M on a PR #26608 build (2026-08-09)
+
 ### sglang 0.5.14 cannot serve a hybrid-GDN model in AWQ: fp16 crashes on the first request, bf16 loads and outputs garbage
 
 **Symptom:** two different failures on the same Qwen3.6-27B AWQ artifact that serves perfectly on vLLM. At the default fp16 the server reports ready, then dies on the first prefill inside `sglang/srt/layers/attention/linear/gdn_backend.py`: `RuntimeError: Index put requires the source and destination dtypes match, got BFloat16 for the destination and Half for the source`, followed by `SIGQUIT received`. Forcing `--dtype bfloat16` gets past the crash: the server loads clean, reports `Using awq_marlin kernel`, answers requests, and the output is degenerate. MMLU per-subject came back at 2 to 12% with most responses unparseable, against 87.5% for the same artifact on vLLM 0.21.
@@ -187,7 +217,9 @@ Full report and data: https://huggingface.co/datasets/witcheer/rtx-5090-benchmar
 
 **Fix:** set `--parallel 1` for a single-agent box (self-speculative MTP requires it anyway). Point systemd units at a stable symlink you own (`~/models/X.gguf` → the HF snapshot file), never at the content-addressed blob. Sizing reference: a 27B Q6_K (21GB) at 64K context with `-fa on` sits at ~25.9GB of 32GB; 128K would tighten headroom to ~2GB.
 
-**Verified:** 2026-05/06 (setup era) · RTX 5090 32GB · llama.cpp llama-server
+**Correction (2026-09-09):** on current builds (b10371) the context-quartering no longer happens: with the default auto slots and unified KV, `/props` reports `total_slots: 4` and `default_generation_settings.n_ctx: 32768` for a `-c 32768` launch, so every slot sees the full window. `--parallel 1` is still worth setting: it is free on Qwen3.8-27B (63.0 vs 63.1 tok/s, 0.4 GiB saved) and on Gemma 4 31B it is +10% decode against a 16k prefix (68.7 vs 62.3), 0.3 s off the cold 16k TTFT and 2.3 GiB saved, because the single-sequence cache layout suits its interleaved sliding-window attention. Verify the per-slot window on your build with one `curl /props` before believing either version of this entry.
+
+**Verified:** 2026-05/06 (setup era) · RTX 5090 32GB · llama.cpp llama-server; correction 2026-09-09 · llama.cpp b10371
 
 ### vLLM on a system Python crashes at startup without the dev headers
 

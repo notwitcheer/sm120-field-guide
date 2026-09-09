@@ -2,6 +2,16 @@
 
 The traps that make benchmark numbers wrong, and the guards that catch them. Most of these are hardware-agnostic; every one of them was hit and verified on a single RTX 5090. Harness code for many of the guards lives in [llm-bench-rig](https://github.com/notwitcheer/llm-bench-rig); published reports and corrections in the [rtx-5090-benchmarks](https://huggingface.co/datasets/witcheer/rtx-5090-benchmarks) dataset.
 
+### a 16k-prompt TTFT can be derived from a depth sweep within 4%, but only the served lane measures it: 16384 / pp512@d8192
+
+**Claim:** for a fully resident dense model, the time to first token on a 16k-token prompt is close to `16384 / pp512@d8192` (prefill throughput measured by llama-bench at 8,192 tokens of depth). Qwen3.8-27B Q6_K: derived 5.3 s, measured 5.47 s cold on a real 16k system prompt through llama-server (p50 of 8); Gemma 4 31B Q4_0: derived 4.5 s, measured 5.28 s. Direction of the error is always the same: the estimate is optimistic, because prefill slows as the prompt grows and pp512 at 8k depth is faster than the average rate over 0 to 16k.
+
+**Why it matters:** every board quotes tg128 on an empty context; a coding agent hands the model 10k to 20k tokens and then decodes against them. Two numbers matter more than tg128 for that user: the cold TTFT on the long prompt, and decode speed with that prompt in cache. The derived figure lets a whole board of existing depth sweeps be backfilled with a TTFT column without a single new GPU run; the served number is the truth for any row you actually publish a recipe for. Warm TTFT (prefix cached) is a different quantity again: 0.12 s on Qwen, 0.36 s on Gemma at identical question sizes, so the model's attention layout shows up in what cache reuse costs.
+
+**How to apply:** publish both, labelled: an estimate with a tilde when it is derived, a measured value when the served lane ran (`--sys-tokens 16384` cold and warm, prompt sized with the server's `/tokenize` so the token count is identical across models). Never quote a derived TTFT for an offload row: its prefill is RAM-bandwidth and cache-state dependent (see the page-cache entry in serving).
+
+**Verified:** 2026-09-09 · RTX 5090 32GB · llama.cpp b10371, `dataset/speed_at_depth.csv` and `reports/recipes/` in llm-bench-rig
+
 ### a +0.3% daily-canary delta is not a finding: interleave arms, rotate order, spend reps
 
 **Symptom:** a daily speed canary (fixed model, greedy 64-token decode) read 888.73 tok/s on one day's llama.cpp build and 891.47 on the next. Real speedup from a CUDA commit in between, or noise?
